@@ -1,4 +1,3 @@
-import { Signer } from "ethers";
 import { task } from "hardhat/config";
 import { generateMateInOne } from "./utils";
 
@@ -7,36 +6,38 @@ task("create-puzzles", "Generate chess puzzles and deploy them to the contract")
   .addOptionalParam(
     "reward",
     "The reward amount in tokens for each puzzle",
-    "1000"
+    "1000",
   )
   .addOptionalParam(
     "url",
     "The URL for viewing the puzzles",
-    "http://localhost:3000"
+    "http://localhost:3000",
   )
   .setAction(async ({ num, reward, url }, hre) => {
     const { ethers, deployments, getNamedAccounts } = hre;
 
-    const rewardAmount = ethers.parseEther(reward);
-    console.log(`Generating ${parseInt(num)} chess puzzles...`);
-    const fens = generateMateInOne(parseInt(num));
+    const rewardAmount = ethers.parseEther(reward); // bigint
+
+    console.log(`Generating ${parseInt(num, 10)} chess puzzles...`);
+    const fens = generateMateInOne(parseInt(num, 10));
+
     const { deployer } = await getNamedAccounts();
-    const gameMaster: Signer = await ethers.getSigner(deployer);
+    const gameMaster = await ethers.getSigner(deployer);
     const gameMasterAddress = await gameMaster.getAddress();
 
     console.log(
-      "----------------------------------------------------------------"
+      "----------------------------------------------------------------",
     );
     console.log("Initializing accounts and contracts");
     console.log(
-      "----------------------------------------------------------------"
+      "----------------------------------------------------------------",
     );
 
     const eloTokenDeployment = await deployments.get("FluentEloToken");
     const eloToken = await ethers.getContractAt(
       "FluentEloToken",
       eloTokenDeployment.address,
-      gameMaster
+      gameMaster,
     );
     const eloTokenAddress = await eloToken.getAddress();
     console.log("FluentEloToken Address:", eloTokenAddress);
@@ -45,74 +46,71 @@ task("create-puzzles", "Generate chess puzzles and deploy them to the contract")
     const chessPuzzle = await ethers.getContractAt(
       "ChessPuzzle",
       chessPuzzleDeployment.address,
-      gameMaster
+      gameMaster,
     );
     const chessPuzzleAddress = await chessPuzzle.getAddress();
     console.log("ChessPuzzle Contract Address:", chessPuzzleAddress);
+
+    const totalReward = rewardAmount * BigInt(fens.length);
 
     // Mint tokens
     console.log(
       `Minting ${ethers.formatEther(rewardAmount)} tokens for each puzzle (${
         fens.length
-      } puzzles)`
+      } puzzles)`,
     );
-    const mintTx = await eloToken.mint(
-      gameMasterAddress,
-      rewardAmount * BigInt(fens.length)
-    );
+    const mintTx = await eloToken.mint(gameMasterAddress, totalReward);
     await mintTx.wait();
 
     console.log(
       `Game Master's token balance: ${ethers.formatEther(
-        await eloToken.balanceOf(gameMasterAddress)
-      )}`
+        await eloToken.balanceOf(gameMasterAddress),
+      )}`,
     );
 
     // Approve tokens
     console.log(
       `Approving ${ethers.formatEther(rewardAmount)} tokens for each puzzle (${
         fens.length
-      } puzzles)`
+      } puzzles)`,
     );
-    const approveTx = await eloToken.approve(
-      chessPuzzleAddress,
-      rewardAmount * BigInt(fens.length)
-    );
+    const approveTx = await eloToken.approve(chessPuzzleAddress, totalReward);
     await approveTx.wait();
 
     // Create puzzles sequentially
     for (const fen of fens) {
       console.log(`Creating puzzle for FEN: ${fen}`);
       try {
-        // Get current nonce
-        const nonce = await gameMaster.getNonce();
-
-        // Create puzzle with explicit nonce
         const tx = await chessPuzzle.createPuzzle(
           fen,
           rewardAmount,
           eloTokenAddress,
           {
-            nonce,
-            gasLimit: 500000, // Explicit gas limit
-          }
+            gasLimit: 500000n,
+          },
         );
 
-        // Wait for confirmation
         await tx.wait();
 
         console.log(
           `Puzzle created successfully: ${createPuzzleUrl(
             url,
             fen,
-            chessPuzzleAddress
-          )}\n` + `Reward: ${ethers.formatEther(rewardAmount)} tokens\n`
+            chessPuzzleAddress,
+          )}\n` + `Reward: ${ethers.formatEther(rewardAmount)} tokens\n`,
         );
 
-        // Add small delay between transactions
+        // small delay between txs (optional)
         await new Promise((resolve) => setTimeout(resolve, 1000));
       } catch (error: any) {
-        if (error.message.includes("Puzzle already exists")) {
+        const msg =
+          typeof error?.message === "string"
+            ? error.message
+            : typeof error?.shortMessage === "string"
+            ? error.shortMessage
+            : "";
+
+        if (msg.includes("Puzzle already exists")) {
           console.log("Puzzle already exists, skipping...");
         } else {
           console.error(`Failed to create puzzle for FEN: ${fen}`, error);
@@ -121,19 +119,15 @@ task("create-puzzles", "Generate chess puzzles and deploy them to the contract")
     }
 
     console.log(
-      "----------------------------------------------------------------"
+      "----------------------------------------------------------------",
     );
     console.log("All puzzles created successfully!");
     console.log(
-      `Open ${url}?contract=${chessPuzzleAddress} to view the puzzles`
+      `Open ${url}?contract=${chessPuzzleAddress} to view the puzzles`,
     );
   });
 
-function createPuzzleUrl(
-  url: string,
-  fen: string,
-  chessPuzzleAddress: string
-): string {
+function createPuzzleUrl(url: string, fen: string, chessPuzzleAddress: string) {
   const urlFen = fen.replace(/ /g, "_");
   return `${url}/${urlFen}?contract=${chessPuzzleAddress}`;
 }
