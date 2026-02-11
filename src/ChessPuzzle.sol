@@ -1,36 +1,33 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.0;
 
-import "./ICheckmateValidator.sol";
+import {ICheckmateValidator} from "../../out/checkmate-validator.wasm/interface.sol";
 import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+import "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 
-contract ChessPuzzle {
+contract ChessPuzzle is ReentrancyGuard {
+    using SafeERC20 for IERC20;
+
     struct Puzzle {
-        address creator; /// @notice Address of the puzzle creator
-        address tokenAddress; /// @notice Address of the reward token
-        uint256 reward; /// @notice Reward in tokens for solving the puzzle
-        bool isActive; /// @notice Status of the puzzle: solved or not
+        address creator;
+        address tokenAddress;
+        uint256 reward;
+        bool isActive;
+        uint256 listIndex; // index in puzzleList for O(1) removal
     }
 
     mapping(string => Puzzle) public puzzles;
     string[] public puzzleList;
-    ICheckmateValidator public chess;
+    ICheckmateValidator public immutable chess;
 
-    /// @notice Event emitted when a new puzzle is created
-    /// @param fen Initial position of pieces in FEN format
-    /// @param reward Reward in tokens for solving the puzzle
-    /// @param tokenAddress Address of the reward token
     event PuzzleCreated(
         string indexed fen,
         uint256 reward,
-        address indexed tokenAddress
+        address indexed tokenAddress,
+        address indexed creator
     );
 
-    /// @notice Event emitted when a puzzle is solved
-    /// @param fen Initial position of pieces in FEN format
-    /// @param solver Address of the solver
-    /// @param reward Reward in tokens received by the solver
-    /// @param tokenAddress Address of the reward token
     event PuzzleSolved(
         string fen,
         string move,
@@ -39,91 +36,97 @@ contract ChessPuzzle {
         address indexed tokenAddress
     );
 
-    /// @notice Constructor initializes the contract with the chess validator contract
-    /// @param _chess Address of the ICheckmateValidator contract
+    event PuzzleCancelled(
+        string indexed fen,
+        address indexed creator,
+        uint256 reward
+    );
+
     constructor(ICheckmateValidator _chess) {
         chess = _chess;
     }
 
-    /// @notice Function to create a new puzzle
+    /// @notice Create a new chess puzzle with a token reward
     /// @param fen Initial position of pieces in FEN format
     /// @param reward Reward in tokens for solving the puzzle
     /// @param tokenAddress Address of the reward token
-    /// @dev Transfers the reward from the creator to the contract
-    /// @dev Validates the board configuration using the chess contract
     function createPuzzle(
         string calldata fen,
         uint256 reward,
         address tokenAddress
-    ) external {
+    ) external nonReentrant {
         require(reward > 0, "Reward must be greater than 0");
-        require(
-            IERC20(tokenAddress).transferFrom(
-                msg.sender,
-                address(this),
-                reward
-            ),
-            "Reward transfer failed"
-        );
-        require(chess.isBoardValid(fen), "Invalid board configuration");
         require(puzzles[fen].creator == address(0), "Puzzle already exists");
+        require(chess.isBoardValid(fen), "Invalid board configuration");
 
+        // Effects before interactions (CEI pattern)
+        uint256 index = puzzleList.length;
         puzzles[fen] = Puzzle({
             creator: msg.sender,
             tokenAddress: tokenAddress,
             reward: reward,
-            isActive: true
+            isActive: true,
+            listIndex: index
         });
         puzzleList.push(fen);
 
-        emit PuzzleCreated(fen, reward, tokenAddress);
+        // Interaction last
+        IERC20(tokenAddress).safeTransferFrom(
+            msg.sender,
+            address(this),
+            reward
+        );
+
+        emit PuzzleCreated(fen, reward, tokenAddress, msg.sender);
     }
 
-    /// @notice Function to attempt to solve a puzzle
+    /// @notice Attempt to solve a puzzle by providing a checkmate move
     /// @param fen Initial position of pieces in FEN format
-    /// @param move Move string that solves the puzzle
-    /// @dev Checks if the move is correct using the chess contract
-    /// @dev Transfers the reward to the solver if the move is correct
-    function solvePuzzle(string calldata fen, string calldata move) external {
+    /// @param move Move string that solves the puzzle (e.g. "e2e4")
+    function solvePuzzle(
+        string calldata fen,
+        string calldata move
+    ) external nonReentrant {
         Puzzle storage puzzle = puzzles[fen];
         require(puzzle.creator != address(0), "Puzzle does not exist");
         require(puzzle.isActive, "Puzzle is not active");
+        require(chess.isCheckmate(fen, move), "Incorrect move");
 
-        bool isCheckmate = chess.isCheckmate(fen, move);
-        require(isCheckmate, "Incorrect move");
+        // Cache before cleanup
+        address tokenAddress = puzzle.tokenAddress;
+        uint256 reward = puzzle.reward;
 
-        puzzle.isActive = true;
-        require(
-            IERC20(puzzle.tokenAddress).transfer(msg.sender, puzzle.reward),
-            "Reward transfer failed"
-        );
-
-        emit PuzzleSolved(
-            fen,
-            move,
-            msg.sender,
-            puzzle.reward,
-            puzzle.tokenAddress
-        );
+        // Effects: deactivate and remove
+        puzzle.isActive = false;
+        _removePuzzleFromList(fen);
         delete puzzles[fen];
-        for (uint256 i = 0; i < puzzleList.length; i++) {
-            if (
-                keccak256(abi.encodePacked(puzzleList[i])) ==
-                keccak256(abi.encodePacked(fen))
-            ) {
-                puzzleList[i] = puzzleList[puzzleList.length - 1];
-                puzzleList.pop();
-                break;
-            }
-        }
+
+        // Interaction last
+        IERC20(tokenAddress).safeTransfer(msg.sender, reward);
+
+        emit PuzzleSolved(fen, move, msg.sender, reward, tokenAddress);
     }
 
-    /// @notice Function to get puzzle information by FEN
-    /// @param fen Initial position of pieces in FEN format
-    /// @return creator Address of the puzzle creator
-    /// @return tokenAddress Address of the reward token
-    /// @return reward Reward in tokens for solving the puzzle
-    /// @return isActive Status of the puzzle: solved or not
+    /// @notice Allow puzzle creator to cancel and reclaim their reward
+    /// @param fen FEN of the puzzle to cancel
+    function cancelPuzzle(string calldata fen) external nonReentrant {
+        Puzzle storage puzzle = puzzles[fen];
+        require(puzzle.creator == msg.sender, "Only creator can cancel");
+        require(puzzle.isActive, "Puzzle is not active");
+
+        address tokenAddress = puzzle.tokenAddress;
+        uint256 reward = puzzle.reward;
+
+        puzzle.isActive = false;
+        _removePuzzleFromList(fen);
+        delete puzzles[fen];
+
+        IERC20(tokenAddress).safeTransfer(msg.sender, reward);
+
+        emit PuzzleCancelled(fen, msg.sender, reward);
+    }
+
+    /// @notice Get puzzle information by FEN
     function getPuzzle(
         string calldata fen
     )
@@ -145,9 +148,28 @@ contract ChessPuzzle {
         );
     }
 
-    /// @notice Function to get all unsolved puzzles
-    /// @return An array of FEN strings of all unsolved puzzles
+    /// @notice Get all active puzzle FEN strings
     function getPuzzles() external view returns (string[] memory) {
         return puzzleList;
+    }
+
+    /// @notice Get the number of active puzzles
+    function getPuzzleCount() external view returns (uint256) {
+        return puzzleList.length;
+    }
+
+    /// @dev O(1) removal from puzzleList using swap-and-pop with tracked index
+    function _removePuzzleFromList(string calldata fen) internal {
+        Puzzle storage puzzle = puzzles[fen];
+        uint256 index = puzzle.listIndex;
+        uint256 lastIndex = puzzleList.length - 1;
+
+        if (index != lastIndex) {
+            string memory lastFen = puzzleList[lastIndex];
+            puzzleList[index] = lastFen;
+            puzzles[lastFen].listIndex = index;
+        }
+
+        puzzleList.pop();
     }
 }

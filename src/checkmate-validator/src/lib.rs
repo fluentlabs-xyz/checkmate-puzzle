@@ -1,14 +1,17 @@
-#![cfg_attr(target_arch = "wasm32", no_std)]
+#![cfg_attr(not(feature = "std"), no_std, no_main)]
+
 extern crate alloc;
+extern crate fluentbase_sdk;
+
 use alloc::string::String;
 use fluentbase_sdk::{
     basic_entrypoint,
-    derive::{function_id, router, Contract},
+    derive::{router, Contract},
     SharedAPI,
 };
 use shakmaty::{fen::Fen, san::San, CastlingMode, Chess, FromSetup, Position, Setup};
 
-#[derive(Contract)]
+#[derive(Contract, Default)]
 pub struct App<SDK> {
     sdk: SDK,
 }
@@ -36,7 +39,7 @@ impl<SDK: SharedAPI> App<SDK> {
             return false;
         };
         // try to play the move on the chess board and get new position
-        let Ok(new_pos) = pos.play(&mv) else {
+        let Ok(new_pos) = pos.play(mv) else {
             return false;
         };
         // check if the new position is a checkmate
@@ -69,10 +72,13 @@ basic_entrypoint!(App);
 mod tests {
     use super::*;
     use alloy_sol_types::{sol, SolCall, SolType};
-    use fluentbase_sdk::{journal::JournalState, runtime::TestingContext};
+    use fluentbase_sdk::codec::Encoder;
+    use fluentbase_testing::HostTestingContext;
+    use crate::alloc::string::ToString;
 
     sol!(
         function isCheckmate(string memory board, string memory mv) public view returns (bool);
+        function isBoardValid(string memory board) public view returns (bool);
     );
 
     #[test]
@@ -98,14 +104,14 @@ mod tests {
             "e2e4".to_string(),
         ))
         .encode();
-        println!("Input: {:?}", hex::encode(&input));
-        let sdk = TestingContext::empty().with_input(input);
-        let mut chess = App::new(JournalState::empty(sdk.clone()));
-        chess.deploy();
-        chess.main();
-        let encoded_output = &sdk.take_output();
-        println!("encoded output: {:?}", hex::encode(&encoded_output));
-        let result = IsCheckmateReturn::decode(&encoded_output.as_slice()).unwrap();
+
+        let sdk = HostTestingContext::default().with_input(input);
+        let mut app = App::new(sdk.clone());
+        app.deploy();
+        app.main();
+
+        let output = &sdk.take_output();
+        let result = IsCheckmateReturn::decode(&output.as_slice()).unwrap();
         assert_eq!(result.0 .0, false);
     }
 
@@ -116,14 +122,14 @@ mod tests {
             "Qf7".to_string(),
         ))
         .encode();
-        println!("Input: {:?}", hex::encode(&input));
-        let sdk = TestingContext::empty().with_input(input);
-        let mut chess = App::new(JournalState::empty(sdk.clone()));
-        chess.deploy();
-        chess.main();
-        let encoded_output = &sdk.take_output();
-        println!("encoded output: {:?}", hex::encode(&encoded_output));
-        let result = IsCheckmateReturn::decode(&encoded_output.as_slice()).unwrap();
+
+        let sdk = HostTestingContext::default().with_input(input);
+        let mut app = App::new(sdk.clone());
+        app.deploy();
+        app.main();
+
+        let output = &sdk.take_output();
+        let result = IsCheckmateReturn::decode(&output.as_slice()).unwrap();
         assert_eq!(result.0 .0, true);
     }
 
@@ -133,14 +139,14 @@ mod tests {
             "rrrq1k1r/1p1p3p/5npb/2pQ1p2/p1B1P2P/8/PPP2PP1/RNB1K1NR w KQ - 2 11".to_string(),
         ))
         .encode();
-        println!("Input: {:?}", hex::encode(&input));
-        let sdk = TestingContext::empty().with_input(input);
-        let mut chess = App::new(JournalState::empty(sdk.clone()));
-        chess.deploy();
-        chess.main();
-        let encoded_output = &sdk.take_output();
-        println!("encoded output: {:?}", hex::encode(&encoded_output));
-        let result = IsBoardValidReturn::decode(&encoded_output.as_slice()).unwrap();
+
+        let sdk = HostTestingContext::default().with_input(input);
+        let mut app = App::new(sdk.clone());
+        app.deploy();
+        app.main();
+
+        let output = &sdk.take_output();
+        let result = IsBoardValidReturn::decode(&output.as_slice()).unwrap();
         assert_eq!(result.0 .0, false);
     }
 
@@ -150,14 +156,14 @@ mod tests {
             "rnbq1k1r/1p1p3p/5npb/2pQ1p2/p1B1P2P/8/PPP2PP1/RNB1K1NR w KQ - 2 11".to_string(),
         ))
         .encode();
-        println!("Input: {:?}", hex::encode(&input));
-        let sdk = TestingContext::empty().with_input(input);
-        let mut chess = App::new(JournalState::empty(sdk.clone()));
-        chess.deploy();
-        chess.main();
-        let encoded_output = &sdk.take_output();
-        println!("encoded output: {:?}", hex::encode(&encoded_output));
-        let result = IsBoardValidReturn::decode(&encoded_output.as_slice()).unwrap();
+
+        let sdk = HostTestingContext::default().with_input(input);
+        let mut app = App::new(sdk.clone());
+        app.deploy();
+        app.main();
+
+        let output = &sdk.take_output();
+        let result = IsBoardValidReturn::decode(&output.as_slice()).unwrap();
         assert_eq!(result.0 .0, true);
     }
 }
