@@ -1,79 +1,80 @@
 # Chess Puzzle
 
-This is a simple chess puzzle game designed to demonstrate interoperability between Solidity and Rust, brought to life by the awesome Fluent project. The goal is to solve the puzzle in one move.
+On-chain mate-in-one puzzles on Fluent Network. A Solidity contract holds ERC-20 token rewards; a WASM contract (Rust + shakmaty) validates checkmate moves. Solve the puzzle — claim the reward.
 
-## CA
+**Stack:** Solidity + Rust/WASM, deployed via [gblend](https://github.com/fluentlabs-xyz/gblend) (Foundry fork for Fluent).
 
-puzzle - 0x8672fE96b83257D3ae2a816B11aDE2aC7d28bE0A
-validator - 0x799A7b7601BC355A16E6b97AAbA51e263a9bbDa8
+## Deploy & Create Puzzles
 
-Project Structure
-The project consists of two main parts:
+### Prerequisites
 
-- `contracts`: Solidity smart contracts that describe the main logic of the game.
-- `checkmate-validator`: Rust library that allows finding the solution for the given board position and move.
-- `web3`: Frontend application that allows users to interact with the game.
+- [gblend](https://github.com/fluentlabs-xyz/gblend) installed
+- Node.js + `npm install chess.js`
 
-## How to run the project?
-
-**DEV RPC `https://rpc.dev.thefluent.xyz/`**
-
-**Local node:**
+### 1. Build & Deploy
 
 ```bash
-# Check last version at https://github.com/fluentlabs-xyz/fluent/pkgs/container/fluent
+gblend install
 
-docker run --rm -it -p 8545:8545 ghcr.io/fluentlabs-xyz/fluent:v0.1.0-dev.8 --chain=dev node --datadir=./datadir --dev --full --http --http.addr=0.0.0.0 --port=30305 --engine.legacy
+gblend build
+
+gblend script script/Deploy.s.sol --broadcast --rpc-url $RPC_URL
 ```
 
-### Install all dependencies
+Save the output addresses:
 
 ```bash
-# Install all dependencies
-yarn
+export ELO_TOKEN_ADDRESS=0x...
+export CHESS_PUZZLE_ADDRESS=0x...
+export CHECKMATE_VALIDATOR_ADDRESS=0x...
 ```
 
-### Deploy contracts
-
-Make sure you have `.env` file with your private key.
-You can request testing tokens from the [faucet](https://faucet.dev.gblend.xyz/).
+### 2. Generate Puzzles
 
 ```bash
-DEPLOYER_PRIVATE_KEY=
+node script/generate_puzzles/generate_puzzles.mjs 100
 ```
 
-```bash
-# Compile contracts
-npx hardhat compile
-npx hardhat typechain
+This creates `puzzles.json` with 100 mate-in-one positions and their solutions:
 
-# Deploy contracts
-npx hardhat deploy --network dev
+```json
+{
+  "puzzles": [
+    { "fen": "r1bqkb1r/pppp1Qpp/2n2n2/4p3/2B1P3/8/PPPP1PPP/RNB1K1NR b KQkq - 0 4", "solution": "..." },
+  ]
+}
 ```
 
-### Setting up metamask
-
-You can follow the [guide](https://support.metamask.io/networks-and-sidechains/managing-networks/how-to-add-a-custom-network-rpc/)
-to set up a MetaMask to connect to the local node.
-
-After you have set up the network and created an account, you can fund it with some test ether.
+### 3. Create Puzzles On-Chain
 
 ```bash
-# Fund player to pay GAS
-npx hardhat fund-player --amount 10 --player {accountAddress}
+PUZZLE_REWARD=1000 \
+gblend script script/CreatePuzzles.s.sol --broadcast --rpc-url $RPC_URL
 ```
 
-### Setup the game
+### 4. Verify with cast
 
 ```bash
-# Setup the game
-npx hardhat create-puzzles --num 10 --reward 550
-```
+# List all active puzzles
+cast call $CHESS_PUZZLE_ADDRESS "getPuzzles()(string[])" --rpc-url $RPC_URL
 
-### Open the game in the browser
+# Get puzzle details
+cast call $CHESS_PUZZLE_ADDRESS \
+  "getPuzzle(string)(address,address,uint256,bool)" \
+  "rnbq1k1r/1p1p3p/5npb/2pQ1p2/p1B1P2P/8/PPP2PP1/RNB1K1NR w KQ - 2 11" \
+  --rpc-url $RPC_URL
 
-You need to replace `{chessPuzzleContract}` with the address of the deployed `ChessPuzzle` contract. You can find the address in the console output after running the `create-puzzles` command.
+# Check if a move is checkmate
+cast call $CHECKMATE_VALIDATOR_ADDRESS \
+  "isCheckmate(string,string)(bool)" \
+  "rnbq1k1r/1p1p3p/5npb/2pQ1p2/p1B1P2P/8/PPP2PP1/RNB1K1NR w KQ - 2 11" \
+  "Qf7" \
+  --rpc-url $RPC_URL
 
-```bash
-open https://https://checkmate.gblend.xyz/?contract={chessPuzzleContract}
+# Solve a puzzle and claim the reward
+cast send $CHESS_PUZZLE_ADDRESS \
+  "solvePuzzle(string,string)" \
+  "rnbq1k1r/1p1p3p/5npb/2pQ1p2/p1B1P2P/8/PPP2PP1/RNB1K1NR w KQ - 2 11" \
+  "Qf7" \
+  --rpc-url $RPC_URL --private-key $SOLVER_PRIVATE_KEY
 ```

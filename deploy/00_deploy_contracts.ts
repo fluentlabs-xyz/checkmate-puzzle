@@ -9,7 +9,7 @@ const DEPLOYER_PRIVATE_KEY =
   "ac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80";
 
 const func: DeployFunction = async function (hre: HardhatRuntimeEnvironment) {
-  const { deployments, getNamedAccounts, ethers, config, network } = hre;
+  const { deployments, getNamedAccounts, network } = hre;
   const { deploy, save, getOrNull } = deployments;
   const { deployer: deployerAddress } = await getNamedAccounts();
 
@@ -30,7 +30,7 @@ const func: DeployFunction = async function (hre: HardhatRuntimeEnvironment) {
   const wasmBinaryPath = "./contracts/checkmate-validator/lib.wasm"; // TODO: Update this path to your actual wasm file
   // @ts-ignore
 
-  const provider = new ethers.JsonRpcProvider(network.config.url);
+  const provider = new ethers.providers.JsonRpcProvider(network.config.url);
 
   // Create a new wallet instance to deploy the contract,
   // as using the default wallet enforces a maximum contract size limit,
@@ -38,7 +38,7 @@ const func: DeployFunction = async function (hre: HardhatRuntimeEnvironment) {
   const deployer = new ethers.Wallet(DEPLOYER_PRIVATE_KEY, provider);
 
   let checkmateValidatorArtifacts = await hre.artifacts.readArtifact(
-    "CheckmateValidator"
+    "CheckmateValidator",
   );
 
   const checkmateValidatorAddress = await deployWasmContract(
@@ -47,7 +47,7 @@ const func: DeployFunction = async function (hre: HardhatRuntimeEnvironment) {
     deployer,
     provider,
     getOrNull,
-    save
+    save,
   );
 
   // ---------------------
@@ -65,11 +65,14 @@ async function deployWasmContract(
   artifactName: string,
   wasm: string,
   deployer: ethers.Wallet,
-  provider: ethers.JsonRpcProvider,
+  provider: ethers.providers.JsonRpcProvider,
   getOrNull: any,
-  save: any
+  save: any,
 ) {
-  const wasmBinaryHash = crypto.createHash("sha256").update(wasm).digest("hex");
+  const wasmBinaryHash = require("crypto")
+    .createHash("sha256")
+    .update(wasm)
+    .digest("hex");
   // const artifactName = path.basename(wasmBinaryPath, ".wasm");
   // const existingDeployment = await getOrNull(artifactName);
 
